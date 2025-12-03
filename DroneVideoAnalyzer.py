@@ -6,7 +6,7 @@ from sklearn.cluster import KMeans
 from collections import Counter
 import pandas as pd
 import torch
-from ultralytics import YOLO
+from ultralytics import YOLO  # Obsługuje YOLOv5, YOLOv8, YOLOv10, YOLOv11
 from transformers import SegformerFeatureExtractor, SegformerForSemanticSegmentation
 from PIL import Image
 
@@ -26,6 +26,16 @@ LANGUAGES = {
         "selected_model_info": "Wybrany model: **{}**",
         "detection_threshold_label": "Próg detekcji",
         "summary_mode_label": "Widok kluczowych 3 klatek",
+        "benchmark_mode_label": "Tryb benchmarku",
+        "benchmark_warmup_label": "Liczba iteracji warm-up",
+        "benchmark_iterations_label": "Liczba iteracji pomiaru",
+        "benchmark_title": "🔍 Benchmark modelu",
+        "benchmark_warmup_msg": "🔧 Warm-up GPU/CPU...",
+        "benchmark_measuring_msg": "⏱ Pomiar inference (bez renderowania)...",
+        "benchmark_results_title": "### ✔ Wyniki benchmarku",
+        "benchmark_avg_time": "Średni czas inference",
+        "benchmark_fps": "Realny FPS modelu",
+        "benchmark_total_frames": "Przetworzone klatki",
         "env_method_label": "Metoda środowiskowa:",
         "env_methods": ["KMeans (HSV)", "SegFormer (ADE20K)"],
         "num_frames_label": "Liczba klatek",
@@ -36,24 +46,27 @@ LANGUAGES = {
         "processing_realtime": "Przetwarzanie wideo w czasie rzeczywistym...",
         "processing_segformer": "Przetwarzanie SegFormer...",
         "processing_video": "Przetwarzanie wideo...",
-        "selected_frames_title": "### Wybrane klatki z detekcją",
+        "selected_frames_title": "Wybrane klatki z detekcją",
         "frame_caption": "Klatka {}",
         "download_csv_button": "📥 Pobierz CSV",
         "download_csv_filename": "detekcja_summary.csv",
+        "stop_processing_button": "⏹️ Zatrzymaj przetwarzanie",
+        "processing_stopped": "Przetwarzanie zatrzymane",
         "processing_time_label": "Czas przetwarzania",
+        "real_processing_time_label": "Czas rzeczywistego przetwarzania",
+        "total_time_label": "Czas całkowity (z renderowaniem)",
         "fps_label": "FPS",
         "processed_frames_label": "Przetworzone klatki",
         "found_objects_title": "Średnia liczba detekcji na klatkę",
         "detection_count_title": "Liczba detekcji",
-        "frame_title": "### Klatka {}",
+        "frame_title": "Klatka {}",
         "clustering_caption": "Klasteryzacja/Segmentacja {}",
         "original_frame_caption": "Oryginalna klatka {}",
         "category_share_title": "Udział kategorii",
-        "video_average_title": "### Średnia całego wideo",
+        "video_average_title": "Średnia całego wideo",
         "category_colors": {
             "Roślinność": (0, 255, 0),
             "Zabudowa": (255, 0, 0),
-            "Niebo": (135, 206, 235),
             "Droga": (128, 128, 128),
             "Inne": (200, 200, 200)
         }
@@ -72,6 +85,16 @@ LANGUAGES = {
         "selected_model_info": "Selected model: **{}**",
         "detection_threshold_label": "Detection Threshold",
         "summary_mode_label": "View 3 Key Frames",
+        "benchmark_mode_label": "Benchmark Mode",
+        "benchmark_warmup_label": "Warm-up iterations",
+        "benchmark_iterations_label": "Measurement iterations",
+        "benchmark_title": "🔍 Model Benchmark",
+        "benchmark_warmup_msg": "🔧 GPU/CPU Warm-up...",
+        "benchmark_measuring_msg": "⏱ Measuring inference (no rendering)...",
+        "benchmark_results_title": "### ✔ Benchmark Results",
+        "benchmark_avg_time": "Average inference time",
+        "benchmark_fps": "Real FPS",
+        "benchmark_total_frames": "Processed frames",
         "env_method_label": "Environmental Method:",
         "env_methods": ["KMeans (HSV)", "SegFormer (ADE20K)"],
         "num_frames_label": "Number of Frames",
@@ -86,7 +109,11 @@ LANGUAGES = {
         "frame_caption": "Frame {}",
         "download_csv_button": "📥 Download CSV",
         "download_csv_filename": "detection_summary.csv",
+        "stop_processing_button": "⏹️ Stop Processing",
+        "processing_stopped": "Processing stopped",
         "processing_time_label": "Processing Time",
+        "real_processing_time_label": "Real Processing Time",
+        "total_time_label": "Total Time (with rendering)",
         "fps_label": "FPS",
         "processed_frames_label": "Processed Frames",
         "found_objects_title": "Average Detections per Frame",
@@ -99,7 +126,6 @@ LANGUAGES = {
         "category_colors": {
             "Vegetation": (0, 255, 0),
             "Buildings": (255, 0, 0),
-            "Sky": (135, 206, 235),
             "Road": (128, 128, 128),
             "Other": (200, 200, 200)
         }
@@ -124,17 +150,17 @@ def get_ade20k_labels(lang):
     if lang == "pl":
         return {
             0: "Inne",      # wall (fallback)
-            2: "Niebo",     # sky
+            2: "Inne",      # sky -> mapped to other
             1: "Zabudowa",  # building
-            21: "Niebo",    # water -> now mapped to sky
+            21: "Inne",     # water -> mapped to other
             6: "Droga",     # road
             4: "Roślinność", # tree
             9: "Roślinność", # grass
             11: "Droga",     # sidewalk
             25: "Zabudowa",  # house
-            26: "Niebo",     # sea -> now mapped to sky
-            60: "Niebo",     # river -> now mapped to sky
-            128: "Niebo",    # lake -> now mapped to sky
+            26: "Inne",      # sea -> mapped to other
+            60: "Inne",      # river -> mapped to other
+            128: "Inne",     # lake -> mapped to other
             17: "Roślinność", # plant
             29: "Roślinność", # field
             48: "Zabudowa",  # skyscraper
@@ -144,17 +170,17 @@ def get_ade20k_labels(lang):
     else:  # en
         return {
             0: "Other",      # wall (fallback)
-            2: "Sky",        # sky
+            2: "Other",      # sky -> mapped to other
             1: "Buildings",  # building
-            21: "Sky",       # water -> now mapped to sky
+            21: "Other",     # water -> mapped to other
             6: "Road",       # road
             4: "Vegetation", # tree
             9: "Vegetation", # grass
             11: "Road",      # sidewalk
             25: "Buildings", # house
-            26: "Sky",       # sea -> now mapped to sky
-            60: "Sky",       # river -> now mapped to sky
-            128: "Sky",      # lake -> now mapped to sky
+            26: "Other",     # sea -> mapped to other
+            60: "Other",     # river -> mapped to other
+            128: "Other",    # lake -> mapped to other
             17: "Vegetation",# plant
             29: "Vegetation",# field
             48: "Buildings", # skyscraper
@@ -168,8 +194,6 @@ def assign_cluster_labels(kmeans, lang):
     for h, s, v in kmeans.cluster_centers_:
         if h < 50 and s > 50:
             labels.append("Roślinność" if lang == "pl" else "Vegetation")
-        elif v > 150:  # High brightness -> Sky (removed water detection)
-            labels.append("Niebo" if lang == "pl" else "Sky")
         elif v < 80:
             labels.append("Zabudowa" if lang == "pl" else "Buildings")
         else:
@@ -288,16 +312,42 @@ def suggest_clusters(video_path, max_clusters=8):
     elbow = diffs.argmin() + 2
     return elbow
 
-def detect_objects_realtime(video_path, model, conf_thres, lang="pl"):
+def generate_csv_data(model_name, conf_thres, frame_count, processing_duration, total_duration, uniq, counts_over, lang):
+    """Pomocnicza funkcja do generowania danych CSV"""
+    fps_avg = frame_count / processing_duration if processing_duration > 0 else 0
+    
+    obj_col = "Obiekt" if lang == "pl" else "Object"
+    count_col = "Liczba" if lang == "pl" else "Count"
+    df_objects = pd.DataFrame(list(uniq.items()), columns=[obj_col, count_col])
+    
+    frame_col = "Klatka" if lang == "pl" else "Frame"
+    detections_col = "Liczba detekcji" if lang == "pl" else "Detections"
+    df_frames = pd.DataFrame({
+        frame_col: range(1, len(counts_over) + 1),
+        detections_col: counts_over
+    })
+    
+    csv_header = f"model;threshold;total_frames;processing_time;total_time;avg_fps\n{model_name};{conf_thres};{frame_count};{processing_duration:.2f};{total_duration:.2f};{fps_avg:.2f}\n\n"
+    csv_objects = f"=== {obj_col} Summary ===\n{df_objects.to_csv(index=False)}\n\n"
+    csv_frames = f"=== {detections_col} per Frame ===\n{df_frames.to_csv(index=False)}"
+    return csv_header + csv_objects + csv_frames
+
+
+def detect_objects_realtime(video_path, model, conf_thres, model_name, lang="pl"):
     cap = cv2.VideoCapture(video_path)
     counts_over = []
     uniq = Counter()
     placeholder = st.empty()
     start_time = time.time()
+    processing_time_total = 0.0  # Czas rzeczywistego przetwarzania (bez sleepów i renderowania)
     frame_count = 0
+    
     while True:
         ret, frame = cap.read()
         if not ret: break
+        
+        # Mierzenie czasu rzeczywistego przetwarzania
+        process_start = time.time()
         results = model(frame, conf=conf_thres)
         detections = results[0].boxes.cls.cpu().numpy().astype(int)
         names = [model.names[c] for c in detections]
@@ -305,16 +355,25 @@ def detect_objects_realtime(video_path, model, conf_thres, lang="pl"):
         uniq.update(names)
         img = results[0].plot()
         img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        processing_time_total += time.time() - process_start
+        
         frame_count += 1
         elapsed_time = time.time() - start_time
         fps = frame_count / elapsed_time if elapsed_time > 0 else 0
+        fps_processing = frame_count / processing_time_total if processing_time_total > 0 else 0
 
         with placeholder.container():
             st.image(img_rgb, use_container_width=True)
-            col_time1, col_time2, col_time3 = st.columns(3)
-            with col_time1: st.metric(LANGUAGES[lang]["processing_time_label"], f"{elapsed_time:.1f}s")
-            with col_time2: st.metric(LANGUAGES[lang]["fps_label"], f"{fps:.1f}")
-            with col_time3: st.metric(LANGUAGES[lang]["processed_frames_label"], frame_count)
+            # Pokazujemy oba czasy - rzeczywisty czas przetwarzania i czas całkowity
+            col_time1, col_time2, col_time3, col_time4 = st.columns(4)
+            with col_time1: 
+                st.metric(LANGUAGES[lang]["real_processing_time_label"], f"{processing_time_total:.2f}s")
+            with col_time2: 
+                st.metric(LANGUAGES[lang]["total_time_label"], f"{elapsed_time:.2f}s")
+            with col_time3: 
+                st.metric(LANGUAGES[lang]["fps_label"], f"{fps_processing:.1f}")
+            with col_time4: 
+                st.metric(LANGUAGES[lang]["processed_frames_label"], frame_count)
             col1, col2 = st.columns([1, 1])
             with col1:
                 fig1, ax1 = plt.subplots(figsize=(4, 3))
@@ -332,10 +391,90 @@ def detect_objects_realtime(video_path, model, conf_thres, lang="pl"):
                 ax2.tick_params(axis='x', labelsize=8)
                 ax2.tick_params(axis='y', labelsize=8)
                 st.pyplot(fig2)
+        
         time.sleep(0.1)
+    
     cap.release()
+    
+    # Finalne przygotowanie danych CSV
+    processing_duration = processing_time_total
+    total_duration = time.time() - start_time
+    csv = generate_csv_data(
+        model_name, conf_thres, frame_count, processing_duration, 
+        total_duration, uniq, counts_over, lang
+    )
+    
+    return csv
 
-def detect_objects_summary(video_path, model, conf_thres, lang="pl"):
+def benchmark_model(video_path, model, conf_thres, model_name, lang="pl"):
+    """Funkcja benchmarku - przetwarza cały film, pokazuje 3 kluczowe klatki i mierzy czasy"""
+    st.write(f"### {LANGUAGES[lang]['benchmark_title']}: `{model_name}`")
+    
+    cap = cv2.VideoCapture(video_path)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    fps_video = cap.get(cv2.CAP_PROP_FPS)
+    video_duration = total_frames / fps_video if fps_video > 0 else 0
+    
+    # Indeksy kluczowych klatek do wyświetlenia
+    key_frame_idxs = [int(total_frames*0.25), int(total_frames*0.5), int(total_frames*0.75)]
+    key_frames = {}  # Przechowaj klatki do wyświetlenia
+    
+    processing_time_total = 0.0  # Czas rzeczywistego przetwarzania (tylko inference)
+    frame_count = 0
+    
+    progress = st.progress(0)
+    
+    # Przetwarzaj cały film
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        
+        # Mierz tylko czysty czas inference (bez renderowania)
+        process_start = time.time()
+        results = model(frame, conf=conf_thres, verbose=False)
+        processing_time_total += time.time() - process_start
+        
+        # Zapisz kluczowe klatki do wyświetlenia (renderuj tylko te 3)
+        if frame_count in key_frame_idxs:
+            img = results[0].plot()
+            key_frames[frame_count] = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+        
+        frame_count += 1
+        progress.progress(frame_count / total_frames)
+    
+    cap.release()
+    progress.empty()
+    
+    processing_time = processing_time_total
+    fps_processing = frame_count / processing_time if processing_time > 0 else 0
+    avg_time_per_frame = processing_time / frame_count if frame_count > 0 else 0
+    
+    # Wyświetl 3 kluczowe klatki
+    if key_frames:
+        st.markdown(LANGUAGES[lang]["selected_frames_title"])
+        cols = st.columns(len(key_frames))
+        for i, (idx, img) in enumerate(sorted(key_frames.items())):
+            with cols[i]:
+                st.image(img, caption=LANGUAGES[lang]["frame_caption"].format(i+1), use_container_width=True)
+    
+    # Wyświetl wyniki czasów
+    st.success(LANGUAGES[lang]['benchmark_results_title'])
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric(LANGUAGES[lang]["real_processing_time_label"], f"{processing_time:.2f} s")
+    with col2:
+        st.metric(LANGUAGES[lang]["fps_label"], f"{fps_processing:.2f}")
+    with col3:
+        st.metric("Średni czas na klatkę" if lang == "pl" else "Avg time per frame", f"{avg_time_per_frame*1000:.2f} ms")
+    
+    return {
+        'processing_time': processing_time,
+        'fps': fps_processing,
+        'avg_time_per_frame': avg_time_per_frame
+    }
+
+def detect_objects_summary(video_path, model, conf_thres, model_name, lang="pl"):
     cap = cv2.VideoCapture(video_path)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     idxs = [int(total*0.25), int(total*0.5), int(total*0.75)]
@@ -357,7 +496,7 @@ def detect_objects_summary(video_path, model, conf_thres, lang="pl"):
     progress.empty()
     duration = time.time() - t0
     df = pd.DataFrame(list(summary.items()), columns=["Obiekt" if lang == "pl" else "Object", "Liczba" if lang == "pl" else "Count"])
-    csv = f"model;threshold;time\n{model.model_name};{conf_thres};{duration:.2f}\n" + df.to_csv(index=False)
+    csv = f"model;threshold;time\n{model_name};{conf_thres};{duration:.2f}\n" + df.to_csv(index=False)
     return frames, csv
 
 # ===================== UI =====================
@@ -383,6 +522,7 @@ with st.sidebar:
         st.info(LANGUAGES[lang_code]["selected_model_info"].format(model_sel))
         conf = st.slider(LANGUAGES[lang_code]["detection_threshold_label"], 0.1, 1.0, 0.25, 0.05)
         summary_mode = st.checkbox(LANGUAGES[lang_code]["summary_mode_label"], value=False)
+        benchmark_mode = st.checkbox(LANGUAGES[lang_code]["benchmark_mode_label"], value=False)
 
     if mode == LANGUAGES[lang_code]["analysis_modes"][1]:  # Environmental Analysis
         env_method = st.selectbox(LANGUAGES[lang_code]["env_method_label"], LANGUAGES[lang_code]["env_methods"])
@@ -401,9 +541,14 @@ if fi:
     if mode == LANGUAGES[lang_code]["analysis_modes"][0]:  # Detection
         with st.spinner(LANGUAGES[lang_code]["loading_model"]):
             model = YOLO(f"{model_sel}.pt")
-        if summary_mode:
+        
+        if benchmark_mode:
+            # Tryb benchmarku - 3 kluczowe klatki z czasami przetwarzania
+            benchmark_model(path, model, conf, model_sel, lang_code)
+        elif summary_mode:
+            # Tryb summary
             with st.spinner(LANGUAGES[lang_code]["processing_frames"]):
-                frames, csv = detect_objects_summary(path, model, conf, lang_code)
+                frames, csv = detect_objects_summary(path, model, conf, model_sel, lang_code)
             st.markdown(LANGUAGES[lang_code]["selected_frames_title"])
             cols = st.columns(len(frames))
             for i, img in enumerate(frames):
@@ -411,8 +556,10 @@ if fi:
                     st.image(img, caption=LANGUAGES[lang_code]["frame_caption"].format(i+1), use_container_width=True)
             st.download_button(LANGUAGES[lang_code]["download_csv_button"], csv, file_name=LANGUAGES[lang_code]["download_csv_filename"])
         else:
+            # Tryb realtime
             with st.spinner(LANGUAGES[lang_code]["processing_realtime"]):
-                detect_objects_realtime(path, model, conf, lang_code)
+                csv = detect_objects_realtime(path, model, conf, model_sel, lang_code)
+            st.download_button(LANGUAGES[lang_code]["download_csv_button"], csv, file_name=LANGUAGES[lang_code]["download_csv_filename"])
 
     else:  # Environmental Analysis
         if env_method == LANGUAGES[lang_code]["env_methods"][0]:  # KMeans
@@ -434,7 +581,7 @@ if fi:
                     fig, ax = plt.subplots(figsize=(4, 4))
                     if pct:
                         lbl, val = zip(*pct.items())
-                        col = [np.array(get_category_colors(lang_code)[0].get(l, (128,128,128))/255.0) for l in lbl]
+                        col = [np.array(get_category_colors(lang_code)[0].get(l, (128,128,128)))/255.0 for l in lbl]
                         wedges, texts, autotexts = ax.pie(val, labels=None, autopct="%1.1f%%",
                                                           colors=col, textprops={'fontsize': 8})
                         ax.legend(wedges, lbl, loc="lower center", bbox_to_anchor=(0.5, -0.15),
@@ -448,7 +595,7 @@ if fi:
             fig, ax = plt.subplots(figsize=(4, 4))
             if glob:
                 lbl, val = zip(*glob.items())
-                col = [np.array(get_category_colors(lang_code)[0].get(l, (128,128,128))/255.0) for l in lbl]
+                col = [np.array(get_category_colors(lang_code)[0].get(l, (128,128,128)))/255.0 for l in lbl]
                 wedges, texts, autotexts = ax.pie(val, labels=None, autopct="%1.1f%%",
                                                   colors=col, textprops={'fontsize': 8})
                 ax.legend(wedges, lbl, loc="lower center", bbox_to_anchor=(0.5, -0.15),
