@@ -7,19 +7,110 @@ from collections import Counter
 import pandas as pd
 import torch
 from ultralytics import YOLO
-from transformers import SegformerFeatureExtractor, SegformerForSemanticSegmentation  # POPRAWIONY IMPORT
+from transformers import SegformerFeatureExtractor, SegformerForSemanticSegmentation
 from PIL import Image
 
-# ===================== KOLORY =====================
-category_colors = {
-    "Roślinność": (0, 255, 0),     # zielony
-    "Zabudowa": (255, 0, 0),       # czerwony
-    "Woda": (0, 0, 255),           # niebieski
-    "Niebo": (135, 206, 235),      # jasnoniebieski
-    "Droga": (128, 128, 128),      # szary
-    "Inne": (200, 200, 200)        # jasnoszary
+# ===================== LANGUAGE SUPPORT =====================
+LANGUAGES = {
+    "pl": {
+        "title": "📡 Automatyczna detekcja obiektów i analiza filmów lotniczych",
+        "settings_header": "⚙️ Ustawienia",
+        "analysis_mode_label": "Tryb analizy:",
+        "analysis_modes": ["Detekcja", "Analiza środowiskowa"],
+        "upload_video_label": "Wgraj wideo",
+        "upload_video_types": ["mp4", "avi", "mov"],
+        "model_version_label": "Wersja modelu:",
+        "model_versions": ["YOLOv5", "YOLOv8", "YOLOv10", "YOLOv11"],
+        "model_size_label": "Rozmiar modelu:",
+        "model_sizes": ["n (nano)", "s (small)", "m (medium)", "l (large)", "x (extra large)"],
+        "selected_model_info": "Wybrany model: **{}**",
+        "detection_threshold_label": "Próg detekcji",
+        "summary_mode_label": "Widok kluczowych 3 klatek",
+        "env_method_label": "Metoda środowiskowa:",
+        "env_methods": ["KMeans (HSV)", "SegFormer (ADE20K)"],
+        "num_frames_label": "Liczba klatek",
+        "num_clusters_label": "Liczba klastrów",
+        "loading_video": "Wczytywanie i przetwarzanie wideo...",
+        "loading_model": "Ładowanie modelu...",
+        "processing_frames": "Przetwarzanie klatek...",
+        "processing_realtime": "Przetwarzanie wideo w czasie rzeczywistym...",
+        "processing_segformer": "Przetwarzanie SegFormer...",
+        "processing_video": "Przetwarzanie wideo...",
+        "selected_frames_title": "### Wybrane klatki z detekcją",
+        "frame_caption": "Klatka {}",
+        "download_csv_button": "📥 Pobierz CSV",
+        "download_csv_filename": "detekcja_summary.csv",
+        "processing_time_label": "Czas przetwarzania",
+        "fps_label": "FPS",
+        "processed_frames_label": "Przetworzone klatki",
+        "found_objects_title": "Średnia liczba detekcji na klatkę",
+        "detection_count_title": "Liczba detekcji",
+        "frame_title": "### Klatka {}",
+        "clustering_caption": "Klasteryzacja/Segmentacja {}",
+        "original_frame_caption": "Oryginalna klatka {}",
+        "category_share_title": "Udział kategorii",
+        "video_average_title": "### Średnia całego wideo",
+        "category_colors": {
+            "Roślinność": (0, 255, 0),
+            "Zabudowa": (255, 0, 0),
+            "Niebo": (135, 206, 235),
+            "Droga": (128, 128, 128),
+            "Inne": (200, 200, 200)
+        }
+    },
+    "en": {
+        "title": "📡 Automatic Object Detection and Aerial Video Analysis",
+        "settings_header": "⚙️ Settings",
+        "analysis_mode_label": "Analysis Mode:",
+        "analysis_modes": ["Detection", "Environmental Analysis"],
+        "upload_video_label": "Upload Video",
+        "upload_video_types": ["mp4", "avi", "mov"],
+        "model_version_label": "Model Version:",
+        "model_versions": ["YOLOv5", "YOLOv8", "YOLOv10", "YOLOv11"],
+        "model_size_label": "Model Size:",
+        "model_sizes": ["n (nano)", "s (small)", "m (medium)", "l (large)", "x (extra large)"],
+        "selected_model_info": "Selected model: **{}**",
+        "detection_threshold_label": "Detection Threshold",
+        "summary_mode_label": "View 3 Key Frames",
+        "env_method_label": "Environmental Method:",
+        "env_methods": ["KMeans (HSV)", "SegFormer (ADE20K)"],
+        "num_frames_label": "Number of Frames",
+        "num_clusters_label": "Number of Clusters",
+        "loading_video": "Loading and processing video...",
+        "loading_model": "Loading model...",
+        "processing_frames": "Processing frames...",
+        "processing_realtime": "Processing video in real-time...",
+        "processing_segformer": "Processing SegFormer...",
+        "processing_video": "Processing video...",
+        "selected_frames_title": "### Selected Frames with Detection",
+        "frame_caption": "Frame {}",
+        "download_csv_button": "📥 Download CSV",
+        "download_csv_filename": "detection_summary.csv",
+        "processing_time_label": "Processing Time",
+        "fps_label": "FPS",
+        "processed_frames_label": "Processed Frames",
+        "found_objects_title": "Average Detections per Frame",
+        "detection_count_title": "Detection Count",
+        "frame_title": "### Frame {}",
+        "clustering_caption": "Clustering/Segmentation {}",
+        "original_frame_caption": "Original Frame {}",
+        "category_share_title": "Category Distribution",
+        "video_average_title": "### Video Average",
+        "category_colors": {
+            "Vegetation": (0, 255, 0),
+            "Buildings": (255, 0, 0),
+            "Sky": (135, 206, 235),
+            "Road": (128, 128, 128),
+            "Other": (200, 200, 200)
+        }
+    }
 }
-category_colors_bgr = {k: (v[2], v[1], v[0]) for k, v in category_colors.items()}
+
+# ===================== KOLORY =====================
+def get_category_colors(lang):
+    category_colors = LANGUAGES[lang]["category_colors"]
+    category_colors_bgr = {k: (v[2], v[1], v[0]) for k, v in category_colors.items()}
+    return category_colors, category_colors_bgr
 
 # ===================== SEGFORMER =====================
 @st.cache_resource
@@ -29,47 +120,69 @@ def load_segformer():
     return extractor, model
 
 # Expanded ADE20K labels for better aerial coverage
-ade20k_labels = {
-    0: "Inne",      # wall (fallback)
-    2: "Niebo",     # sky
-    1: "Zabudowa",  # building
-    21: "Woda",     # water
-    6: "Droga",     # road
-    4: "Roślinność", # tree
-    9: "Roślinność", # grass
-    11: "Droga",     # sidewalk
-    25: "Zabudowa",  # house
-    26: "Woda",      # sea
-    60: "Woda",      # river
-    128: "Woda",     # lake
-    17: "Roślinność", # plant
-    29: "Roślinność", # field
-    48: "Zabudowa",  # skyscraper
-    52: "Droga",     # path
-    84: "Zabudowa",  # tower
-    # Add more as needed; unmapped will be "Inne"
-}
+def get_ade20k_labels(lang):
+    if lang == "pl":
+        return {
+            0: "Inne",      # wall (fallback)
+            2: "Niebo",     # sky
+            1: "Zabudowa",  # building
+            21: "Niebo",    # water -> now mapped to sky
+            6: "Droga",     # road
+            4: "Roślinność", # tree
+            9: "Roślinność", # grass
+            11: "Droga",     # sidewalk
+            25: "Zabudowa",  # house
+            26: "Niebo",     # sea -> now mapped to sky
+            60: "Niebo",     # river -> now mapped to sky
+            128: "Niebo",    # lake -> now mapped to sky
+            17: "Roślinność", # plant
+            29: "Roślinność", # field
+            48: "Zabudowa",  # skyscraper
+            52: "Droga",     # path
+            84: "Zabudowa",  # tower
+        }
+    else:  # en
+        return {
+            0: "Other",      # wall (fallback)
+            2: "Sky",        # sky
+            1: "Buildings",  # building
+            21: "Sky",       # water -> now mapped to sky
+            6: "Road",       # road
+            4: "Vegetation", # tree
+            9: "Vegetation", # grass
+            11: "Road",      # sidewalk
+            25: "Buildings", # house
+            26: "Sky",       # sea -> now mapped to sky
+            60: "Sky",       # river -> now mapped to sky
+            128: "Sky",      # lake -> now mapped to sky
+            17: "Vegetation",# plant
+            29: "Vegetation",# field
+            48: "Buildings", # skyscraper
+            52: "Road",      # path
+            84: "Buildings", # tower
+        }
 
 # ===================== FUNKCJE =====================
-def assign_cluster_labels(kmeans):
+def assign_cluster_labels(kmeans, lang):
     labels = []
     for h, s, v in kmeans.cluster_centers_:
         if h < 50 and s > 50:
-            labels.append("Roślinność")
-        elif h > 100 and s > 50:
-            labels.append("Woda")
+            labels.append("Roślinność" if lang == "pl" else "Vegetation")
+        elif v > 150:  # High brightness -> Sky (removed water detection)
+            labels.append("Niebo" if lang == "pl" else "Sky")
         elif v < 80:
-            labels.append("Zabudowa")
+            labels.append("Zabudowa" if lang == "pl" else "Buildings")
         else:
-            labels.append("Inne")
+            labels.append("Inne" if lang == "pl" else "Other")
     return labels
 
-def analyze_environment(video_path, num_frames=5, n_clusters=4):
+def analyze_environment(video_path, num_frames=5, n_clusters=4, lang="pl"):
     cap = cv2.VideoCapture(video_path)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     frame_idxs = np.linspace(0, total - 1, num_frames, dtype=int)
     results, global_counts = [], {}
     progress = st.progress(0)
+    category_colors, category_colors_bgr = get_category_colors(lang)
     for i, idx in enumerate(frame_idxs):
         cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
         ret, frame = cap.read()
@@ -77,7 +190,7 @@ def analyze_environment(video_path, num_frames=5, n_clusters=4):
         hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         flat = hsv.reshape(-1, 3)
         kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10).fit(flat)
-        labels = assign_cluster_labels(kmeans)
+        labels = assign_cluster_labels(kmeans, lang)
         mask_arr = kmeans.labels_.reshape(hsv.shape[:2])
         clustered = np.zeros_like(frame)
         frame_counts = {}
@@ -99,37 +212,34 @@ def analyze_environment(video_path, num_frames=5, n_clusters=4):
     global_pct = {k: v/total_glob * 100 for k, v in global_counts.items()}
     return results, global_pct
 
-def analyze_segformer(video_path, num_frames=5):
+def analyze_segformer(video_path, num_frames=5, lang="pl"):
     extractor, model = load_segformer()
     cap = cv2.VideoCapture(video_path)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     frame_idxs = np.linspace(0, total - 1, num_frames, dtype=int)
     results, global_counts = [], Counter()
     progress = st.progress(0)
+    category_colors, category_colors_bgr = get_category_colors(lang)
+    ade20k_labels = get_ade20k_labels(lang)
 
     for i, idx in enumerate(frame_idxs):
         cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
         ret, frame = cap.read()
         if not ret: continue
 
-        # Get original dimensions
         h_orig, w_orig = frame.shape[:2]
-
         image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
         inputs = extractor(images=image, return_tensors="pt")
         with torch.no_grad():
             outputs = model(**inputs)
         seg = outputs.logits.argmax(dim=1)[0].cpu().numpy()
-
-        # Resize seg to original frame size (INTER_NEAREST preserves integer labels)
         seg_resized = cv2.resize(seg, (w_orig, h_orig), interpolation=cv2.INTER_NEAREST)
 
-        # Safety: Ensure exact shape match
         if seg_resized.shape != (h_orig, w_orig):
             seg_resized = cv2.resize(seg_resized, (w_orig, h_orig), interpolation=cv2.INTER_NEAREST)
 
-        # Initialize to "Inne" (light gray)
-        seg_frame = np.full_like(frame, category_colors_bgr["Inne"])
+        other_category = "Inne" if lang == "pl" else "Other"
+        seg_frame = np.full_like(frame, category_colors_bgr[other_category])
 
         frame_counts = Counter()
         for label_id, label_name in ade20k_labels.items():
@@ -141,18 +251,17 @@ def analyze_segformer(video_path, num_frames=5):
                 frame_counts[label_name] += cnt
                 global_counts[label_name] += cnt
 
-        # Count remaining "Inne" pixels (unchanged gray)
-        inne_mask = np.all(seg_frame == category_colors_bgr["Inne"], axis=2)
+        inne_mask = np.all(seg_frame == category_colors_bgr[other_category], axis=2)
         inne_cnt = inne_mask.sum()
         if inne_cnt > 0:
-            frame_counts["Inne"] += inne_cnt
-            global_counts["Inne"] += inne_cnt
+            frame_counts[other_category] += inne_cnt
+            global_counts[other_category] += inne_cnt
 
         total_cnt = sum(frame_counts.values())
         frame_pct = {k: v / total_cnt * 100 for k, v in frame_counts.items()} if total_cnt > 0 else {}
         processed_rgb = cv2.cvtColor(seg_frame, cv2.COLOR_BGR2RGB)
         raw_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        results.append((processed_rgb, raw_frame, frame_pct, list(ade20k_labels.values()) + ["Inne"]))
+        results.append((processed_rgb, raw_frame, frame_pct, list(ade20k_labels.values()) + [other_category]))
 
         progress.progress((i + 1) / len(frame_idxs))
 
@@ -179,7 +288,7 @@ def suggest_clusters(video_path, max_clusters=8):
     elbow = diffs.argmin() + 2
     return elbow
 
-def detect_objects_realtime(video_path, model, conf_thres):
+def detect_objects_realtime(video_path, model, conf_thres, lang="pl"):
     cap = cv2.VideoCapture(video_path)
     counts_over = []
     uniq = Counter()
@@ -203,30 +312,30 @@ def detect_objects_realtime(video_path, model, conf_thres):
         with placeholder.container():
             st.image(img_rgb, use_container_width=True)
             col_time1, col_time2, col_time3 = st.columns(3)
-            with col_time1: st.metric("Czas przetwarzania", f"{elapsed_time:.1f}s")
-            with col_time2: st.metric("FPS", f"{fps:.1f}")
-            with col_time3: st.metric("Przetworzone klatki", frame_count)
+            with col_time1: st.metric(LANGUAGES[lang]["processing_time_label"], f"{elapsed_time:.1f}s")
+            with col_time2: st.metric(LANGUAGES[lang]["fps_label"], f"{fps:.1f}")
+            with col_time3: st.metric(LANGUAGES[lang]["processed_frames_label"], frame_count)
             col1, col2 = st.columns([1, 1])
             with col1:
                 fig1, ax1 = plt.subplots(figsize=(4, 3))
                 if uniq:
                     normalized_values = [count / frame_count for count in uniq.values()]
                     ax1.bar(uniq.keys(), normalized_values, color="skyblue")
-                    ax1.set_title("Średnia liczba detekcji na klatkę", fontsize=10)
+                    ax1.set_title(LANGUAGES[lang]["found_objects_title"], fontsize=10)
                     ax1.tick_params(axis='x', rotation=45, labelsize=8)
                     ax1.tick_params(axis='y', labelsize=8)
                 st.pyplot(fig1)
             with col2:
                 fig2, ax2 = plt.subplots(figsize=(4, 3))
                 ax2.plot(counts_over, color="orange")
-                ax2.set_title("Liczba detekcji", fontsize=10)
+                ax2.set_title(LANGUAGES[lang]["detection_count_title"], fontsize=10)
                 ax2.tick_params(axis='x', labelsize=8)
                 ax2.tick_params(axis='y', labelsize=8)
                 st.pyplot(fig2)
         time.sleep(0.1)
     cap.release()
 
-def detect_objects_summary(video_path, model, conf_thres):
+def detect_objects_summary(video_path, model, conf_thres, lang="pl"):
     cap = cv2.VideoCapture(video_path)
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     idxs = [int(total*0.25), int(total*0.5), int(total*0.75)]
@@ -247,99 +356,104 @@ def detect_objects_summary(video_path, model, conf_thres):
     cap.release()
     progress.empty()
     duration = time.time() - t0
-    df = pd.DataFrame(list(summary.items()), columns=["Obiekt", "Liczba"])
+    df = pd.DataFrame(list(summary.items()), columns=["Obiekt" if lang == "pl" else "Object", "Liczba" if lang == "pl" else "Count"])
     csv = f"model;threshold;time\n{model.model_name};{conf_thres};{duration:.2f}\n" + df.to_csv(index=False)
     return frames, csv
 
 # ===================== UI =====================
 st.set_page_config(layout="wide")
-st.title("📡 Automatyczna detekcja obiektów i analiza filmów lotniczych")
+
+# Language selection
+with st.sidebar:
+    lang = st.selectbox("Language / Język", ["English", "Polski"], format_func=lambda x: x)
+    lang_code = "en" if lang == "English" else "pl"
+
+st.title(LANGUAGES[lang_code]["title"])
 
 with st.sidebar:
-    st.header("⚙️ Ustawienia")
-    mode = st.radio("Tryb analizy:", ["Detekcja", "Analiza środowiskowa"])
-    fi = st.file_uploader("Wgraj wideo", type=["mp4", "avi", "mov"])
+    st.header(LANGUAGES[lang_code]["settings_header"])
+    mode = st.radio(LANGUAGES[lang_code]["analysis_mode_label"], LANGUAGES[lang_code]["analysis_modes"])
+    fi = st.file_uploader(LANGUAGES[lang_code]["upload_video_label"], type=LANGUAGES[lang_code]["upload_video_types"])
 
-    if mode == "Detekcja":
-        model_version = st.selectbox("Wersja modelu:", ["YOLOv5", "YOLOv8", "YOLOv10", "YOLOv11"])
-        model_size = st.selectbox("Rozmiar modelu:", ["n (nano)", "s (small)", "m (medium)", "l (large)", "x (extra large)"])
+    if mode == LANGUAGES[lang_code]["analysis_modes"][0]:  # Detection
+        model_version = st.selectbox(LANGUAGES[lang_code]["model_version_label"], LANGUAGES[lang_code]["model_versions"])
+        model_size = st.selectbox(LANGUAGES[lang_code]["model_size_label"], LANGUAGES[lang_code]["model_sizes"])
         version_number = model_version.lower().replace("yolo", "")
         model_sel = f"yolo{version_number}{model_size[0]}"
-        st.info(f"Wybrany model: **{model_sel}**")
-        conf = st.slider("Próg detekcji", 0.1, 1.0, 0.25, 0.05)
-        summary_mode = st.checkbox("Widok kluczowych 3 klatek", value=False)
+        st.info(LANGUAGES[lang_code]["selected_model_info"].format(model_sel))
+        conf = st.slider(LANGUAGES[lang_code]["detection_threshold_label"], 0.1, 1.0, 0.25, 0.05)
+        summary_mode = st.checkbox(LANGUAGES[lang_code]["summary_mode_label"], value=False)
 
-    if mode == "Analiza środowiskowa":
-        env_method = st.selectbox("Metoda środowiskowa:", ["KMeans (HSV)", "SegFormer (ADE20K)"])
-        num_f = st.slider("Liczba klatek", 3, 30, 5)
-        if env_method == "KMeans (HSV)":
-            ncl = st.slider("Liczba klastrów", 3, 8, 4)
+    if mode == LANGUAGES[lang_code]["analysis_modes"][1]:  # Environmental Analysis
+        env_method = st.selectbox(LANGUAGES[lang_code]["env_method_label"], LANGUAGES[lang_code]["env_methods"])
+        num_f = st.slider(LANGUAGES[lang_code]["num_frames_label"], 3, 30, 5)
+        if env_method == LANGUAGES[lang_code]["env_methods"][0]:  # KMeans
+            ncl = st.slider(LANGUAGES[lang_code]["num_clusters_label"], 3, 8, 4)
         else:
-            ncl = None  # Not used for SegFormer
+            ncl = None
 
 if fi:
-    with st.spinner("Wczytywanie i przetwarzanie wideo..."):
+    with st.spinner(LANGUAGES[lang_code]["loading_video"]):
         with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
             tmp.write(fi.read())
             path = tmp.name
 
-    if mode == "Detekcja":
-        with st.spinner("Ładowanie modelu..."):
+    if mode == LANGUAGES[lang_code]["analysis_modes"][0]:  # Detection
+        with st.spinner(LANGUAGES[lang_code]["loading_model"]):
             model = YOLO(f"{model_sel}.pt")
         if summary_mode:
-            with st.spinner("Przetwarzanie klatek..."):
-                frames, csv = detect_objects_summary(path, model, conf)
-            st.markdown("### Wybrane klatki z detekcją")
+            with st.spinner(LANGUAGES[lang_code]["processing_frames"]):
+                frames, csv = detect_objects_summary(path, model, conf, lang_code)
+            st.markdown(LANGUAGES[lang_code]["selected_frames_title"])
             cols = st.columns(len(frames))
             for i, img in enumerate(frames):
                 with cols[i]:
-                    st.image(img, caption=f"Klatka {i+1}", use_container_width=True)
-            st.download_button("📥 Pobierz CSV", csv, file_name="detekcja_summary.csv")
+                    st.image(img, caption=LANGUAGES[lang_code]["frame_caption"].format(i+1), use_container_width=True)
+            st.download_button(LANGUAGES[lang_code]["download_csv_button"], csv, file_name=LANGUAGES[lang_code]["download_csv_filename"])
         else:
-            with st.spinner("Przetwarzanie wideo w czasie rzeczywistym..."):
-                detect_objects_realtime(path, model, conf)
+            with st.spinner(LANGUAGES[lang_code]["processing_realtime"]):
+                detect_objects_realtime(path, model, conf, lang_code)
 
-    else:  # Analiza środowiskowa
-        if env_method == "KMeans (HSV)":
-            with st.spinner("Przetwarzanie wideo..."):
-                frames, glob = analyze_environment(path, num_f, ncl)
+    else:  # Environmental Analysis
+        if env_method == LANGUAGES[lang_code]["env_methods"][0]:  # KMeans
+            with st.spinner(LANGUAGES[lang_code]["processing_video"]):
+                frames, glob = analyze_environment(path, num_f, ncl, lang_code)
         else:  # SegFormer
-            with st.spinner("Przetwarzanie SegFormer..."):
-                frames, glob = analyze_segformer(path, num_f)
+            with st.spinner(LANGUAGES[lang_code]["processing_segformer"]):
+                frames, glob = analyze_segformer(path, num_f, lang_code)
 
-        # === Wyświetlanie wyników ===
         for i, (processed_img, raw_img, pct, labels) in enumerate(frames):
             with st.container():
-                st.markdown(f"### Klatka {i+1}")
+                st.markdown(LANGUAGES[lang_code]["frame_title"].format(i+1))
                 col_left, col_center, col_right = st.columns([1, 1, 1])
                 with col_left:
-                    st.image(processed_img, caption=f"Klasteryzacja/Segmentacja {i+1}", use_container_width=True)
+                    st.image(processed_img, caption=LANGUAGES[lang_code]["clustering_caption"].format(i+1), use_container_width=True)
                 with col_center:
-                    st.image(raw_img, caption=f"Oryginalna klatka {i+1}", use_container_width=True)
+                    st.image(raw_img, caption=LANGUAGES[lang_code]["original_frame_caption"].format(i+1), use_container_width=True)
                 with col_right:
                     fig, ax = plt.subplots(figsize=(4, 4))
                     if pct:
                         lbl, val = zip(*pct.items())
-                        col = [np.array(category_colors.get(l, (128,128,128)))/255.0 for l in lbl]
+                        col = [np.array(get_category_colors(lang_code)[0].get(l, (128,128,128))/255.0) for l in lbl]
                         wedges, texts, autotexts = ax.pie(val, labels=None, autopct="%1.1f%%",
                                                           colors=col, textprops={'fontsize': 8})
                         ax.legend(wedges, lbl, loc="lower center", bbox_to_anchor=(0.5, -0.15),
                                   ncol=2, fontsize=8, frameon=False)
-                        ax.set_title("Udział kategorii", fontsize=9)
+                        ax.set_title(LANGUAGES[lang_code]["category_share_title"], fontsize=9)
                     st.pyplot(fig)
 
-        st.markdown("### Średnia całego wideo")
+        st.markdown(LANGUAGES[lang_code]["video_average_title"])
         col = st.columns([1, 2, 1])
         with col[1]:
             fig, ax = plt.subplots(figsize=(4, 4))
             if glob:
                 lbl, val = zip(*glob.items())
-                col = [np.array(category_colors.get(l, (128,128,128)))/255.0 for l in lbl]
+                col = [np.array(get_category_colors(lang_code)[0].get(l, (128,128,128))/255.0) for l in lbl]
                 wedges, texts, autotexts = ax.pie(val, labels=None, autopct="%1.1f%%",
                                                   colors=col, textprops={'fontsize': 8})
                 ax.legend(wedges, lbl, loc="lower center", bbox_to_anchor=(0.5, -0.15),
                           ncol=2, fontsize=8, frameon=False)
-                ax.set_title("Średnia całego wideo", fontsize=10)
+                ax.set_title(LANGUAGES[lang_code]["video_average_title"], fontsize=10)
             st.pyplot(fig)
 
     os.remove(path)
